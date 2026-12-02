@@ -1,0 +1,115 @@
+services:
+  # ---------------------------------------------------------------------------
+  # 1. ClickHouse 时序/列式数据库（由 schema/Dockerfile 构建，内置 01-schema.sql）
+  # ---------------------------------------------------------------------------
+  clickhouse:
+    build:
+      context: ./schema
+      dockerfile: Dockerfile
+    image: qdata-clickhouse:latest
+    container_name: qdata-clickhouse
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      CLICKHOUSE_DB: ${QDATA_CH_DATABASE:-qdata}
+      CLICKHOUSE_USER: ${QDATA_CH_USER:-default}
+      CLICKHOUSE_PASSWORD: ${QDATA_CH_PASSWORD:-quant123456}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "${QDATA_CH_PORT:-8123}:8123"
+      - "${QDATA_CH_TCP_PORT:-9000}:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # ---------------------------------------------------------------------------
+  # 2. 后端 FastAPI BFF 服务 & 数据管道运行容器
+  # ---------------------------------------------------------------------------
+  bff:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        INSTALL_EXTRAS: "web,sources,joinquant,dashboard"
+    image: qdata-backend:latest
+    container_name: qdata-bff
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: Asia/Shanghai
+      # 容器网络内默认连接 clickhouse 服务名；若连接宿主机已有 CH 可设 QDATA_CH_HOST_DOCKER=host.docker.internal
+      QDATA_CH_HOST: ${QDATA_CH_HOST_DOCKER:-clickhouse}
+      QDATA_CH_PORT: "8123"
+      QDATA_CH_DATABASE: ${QDATA_CH_DATABASE:-qdata}
+      QDATA_CH_USER: ${QDATA_CH_USER:-default}
+      QDATA_CH_PASSWORD: ${QDATA_CH_PASSWORD:-quant123456}
+      QDATA_LAKE_ROOT: /app/data/data-lake
+    ports:
+      - "${BFF_PORT:-8787}:8787"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8787/api/overview"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # ---------------------------------------------------------------------------
+  # 3. 前端 React Web 应用（Nginx 静态托管 + /api 反向代理至 bff）
+  # ---------------------------------------------------------------------------
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    image: qdata-web:latest
+    container_name: qdata-web
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      BFF_UPSTREAM: http://bff:8787
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    depends_on:
+      - bff
+
+  # ---------------------------------------------------------------------------
+  # 4. 可选：Streamlit 统一看板（通过 docker compose --profile dashboard up -d 启动）
+  # ---------------------------------------------------------------------------
+  dashboard:
+    image: qdata-backend:latest
+    container_name: qdata-dashboard
+    profiles: ["dashboard"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: Asia/Shanghai
+      QDATA_CH_HOST: ${QDATA_CH_HOST_DOCKER:-clickhouse}
+      QDATA_CH_PORT: "8123"
+      QDATA_CH_DATABASE: ${QDATA_CH_DATABASE:-qdata}
+      QDATA_CH_USER: ${QDATA_CH_USER:-default}
+      QDATA_CH_PASSWORD: ${QDATA_CH_PASSWORD:-quant123456}
+      QDATA_LAKE_ROOT: /app/data/data-lake
+    command: ["python", "-m", "qdata.jobs.dashboard", "--host", "0.0.0.0", "--port", "8501"]
+    ports:
+      - "${DASHBOARD_PORT:-8501}:8501"
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+volumes:
+  clickhouse_data:

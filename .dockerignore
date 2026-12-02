@@ -1,0 +1,43 @@
+# Git & IDE
+.git
+.gitignore
+.idea
+.vscode
+.cursor
+.agents
+.claude
+.DS_Store
+
+# Secrets (通过 env_file 或 -e 注入容器)
+.env
+.env.*
+!.env.example
+
+# Python caches & virtualenvs
+.venv
+venv
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+.pytest_cache
+.ruff_cache
+.mypy_cache
+dist
+build
+
+# Frontend (前端由 apps/web/Dockerfile 独立构建)
+apps/web/node_modules
+apps/web/dist
+ui
+
+# Runtime data & logs (通过 volume 挂载)
+data
+data-lake
+logs
+*.parquet
+*.log
+
+# Tests & Docs
+tests
+docs
